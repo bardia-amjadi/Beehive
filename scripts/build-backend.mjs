@@ -1,0 +1,28 @@
+import { build } from 'esbuild';
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+import path from 'node:path';
+
+const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
+const out = 'apps/desktop/src-tauri/resources/backend';
+rmSync(out, { recursive: true, force: true });
+const common = { bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['pg-native'], logLevel: 'warning', legalComments: 'linked' };
+
+await build({ ...common, entryPoints: ['apps/desktop/backend/src/main.ts'], outfile: `${out}/main.cjs` });
+
+const components = [
+  { id: 'sqlite', name: 'SQLite', description: 'Local SQLite database files', entries: ['index', 'host'] },
+  { id: 'postgresql', name: 'PostgreSQL', description: 'PostgreSQL servers', entries: ['index'] },
+];
+for (const { entries, ...meta } of components) {
+  const dir = `${out}/providers/${meta.id}`;
+  const files = {};
+  for (const entry of entries) {
+    await build({ ...common, entryPoints: [`providers/${meta.id}/src/${entry}.ts`], outfile: `${dir}/${entry}.cjs` });
+    files[`${entry}.cjs`] = createHash('sha256').update(readFileSync(path.join(dir, `${entry}.cjs`))).digest('hex');
+  }
+  const size = Object.keys(files).reduce((n, f) => n + readFileSync(path.join(dir, f)).length, 0);
+  writeFileSync(`${dir}/component.json`, JSON.stringify(
+    { ...meta, version, apiVersion: 1, platforms: ['windows-x64'], dependencies: [], size, files }, null, 2));
+}
+console.log(`Backend and ${components.length} providers built (v${version})`);
