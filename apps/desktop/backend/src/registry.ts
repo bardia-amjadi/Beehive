@@ -6,7 +6,7 @@ import type { ProviderId, ProviderInfo } from '../../../../packages/contracts/sr
 import { BeehiveError, type Provider } from '../../../../packages/database-core/src/index';
 
 export const API_VERSION = 1;
-const KNOWN: ProviderId[] = ['sqlite', 'postgresql'];
+const KNOWN: ProviderId[] = ['sqlite', 'postgresql', 'mysql', 'mariadb', 'json', 'excel'];
 
 function inspect(root: string, id: ProviderId): ProviderInfo {
   const dir = path.join(root, id);

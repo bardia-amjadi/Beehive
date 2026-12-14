@@ -6,7 +6,7 @@
   "version": "../../../package.json",
   "build": { "beforeBuildCommand": "pnpm build", "beforeDevCommand": "pnpm dev", "devUrl": "http://localhost:1420", "frontendDist": "../dist" },
   "app": {
-    "windows": [{ "title": "Beehive Database Management", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 560 }],
+    "windows": [{ "title": "Beehive Database Management", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 560, "theme": "Dark", "backgroundColor": "#12141b" }],
     "security": { "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; worker-src 'self' blob:; connect-src ipc: http://ipc.localhost" }
   },
   "bundle": {

@@ -42,7 +42,7 @@ export class Store {
     const out: any = { id: typeof input?.id === 'string' && input.id ? input.id : randomUUID() };
     for (const f of FIELDS) if (input?.[f] !== undefined) out[f] = input[f];
     if (!out.name?.trim()) throw new BeehiveError('INVALID_INPUT', 'Give the connection a name');
-    if (!['sqlite', 'postgresql'].includes(out.provider)) throw new BeehiveError('INVALID_INPUT', 'Unknown provider');
+    if (!['sqlite', 'postgresql', 'mysql', 'mariadb', 'json', 'excel'].includes(out.provider)) throw new BeehiveError('INVALID_INPUT', 'Unknown provider');
     if (out.port !== undefined && !(Number.isInteger(out.port) && out.port > 0 && out.port < 65536)) {
       throw new BeehiveError('INVALID_INPUT', 'Port must be between 1 and 65535');
     }
