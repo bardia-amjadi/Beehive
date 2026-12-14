@@ -13,6 +13,10 @@ await build({ ...common, entryPoints: ['apps/desktop/backend/src/main.ts'], outf
 const components = [
   { id: 'sqlite', name: 'SQLite', description: 'Local SQLite database files', entries: ['index', 'host'] },
   { id: 'postgresql', name: 'PostgreSQL', description: 'PostgreSQL servers', entries: ['index'] },
+  { id: 'mysql', name: 'MySQL', description: 'MySQL servers', entries: ['index'] },
+  { id: 'mariadb', name: 'MariaDB', description: 'MariaDB servers', entries: ['index'] },
+  { id: 'json', name: 'JSON files', description: 'Query and edit JSON data', entries: ['index', 'host'] },
+  { id: 'excel', name: 'Excel files', description: 'Query and edit .xlsx sheets', entries: ['index', 'host'] },
 ];
 for (const { entries, ...meta } of components) {
   const dir = `${out}/providers/${meta.id}`;

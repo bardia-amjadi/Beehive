@@ -7,8 +7,13 @@ import {
   BeehiveError, buildBrowse, buildChange, quoteIdent, type Dialect, type ExecuteOptions,
 } from '../../../packages/database-core/src/index';
 
-const dialect: Dialect = { placeholder: () => '?', asText: (q) => `CAST(${q} AS TEXT)`, like: 'LIKE' };
+const dialect: Dialect = { quote: quoteIdent, escape: "ESCAPE '\\'", emptyInsert: 'DEFAULT VALUES', placeholder: () => '?', asText: (q) => `CAST(${q} AS TEXT)`, like: 'LIKE' };
 let db: DatabaseSync;
+/** Set for JSON and Excel files: rows are addressed by rowid and only data statements run. */
+let fileMode = false;
+const DATA_COMMANDS = ['SELECT', 'WITH', 'INSERT', 'UPDATE', 'DELETE', 'REPLACE', 'EXPLAIN', 'VALUES'];
+const rowKey = (columns: { name: string }[]) =>
+  ['rowid', '_rowid_', 'oid'].find((k) => !columns.some((c) => c.name.toLowerCase() === k))!;
 
 const cell = (v: unknown): Cell =>
   v === null ? null : v instanceof Uint8Array ? `\\x${Buffer.from(v).toString('hex')}` : String(v);
@@ -38,7 +43,7 @@ function detail(schema: string, table: string): TableDetail {
     fks.get(key)!.columns.push(f.from);
     fks.get(key)!.refColumns.push(f.to ?? '');
   }
-  return { columns, indexes, foreignKeys: [...fks.values()] };
+  return { columns, indexes, foreignKeys: [...fks.values()], constraints: [] };
 }
 
 function listTables(): TableRef[] {
@@ -55,6 +60,31 @@ const methods = {
     db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000');
     db.prepare('SELECT count(*) FROM sqlite_schema').get(); // fails for files that are not databases
   },
+  memory() {
+    fileMode = true;
+    db = new DatabaseSync(':memory:');
+    db.exec('BEGIN');
+  },
+  addTable(name: string, columns: string[], types: string[]) {
+    db.exec(`CREATE TABLE ${quoteIdent(name)} (${columns.map((c, i) => `${quoteIdent(c)} ${types[i]}`).join(', ')})`);
+  },
+  addRows(name: string, rows: Cell[][]) {
+    if (!rows.length) return;
+    const insert = db.prepare(`INSERT INTO ${quoteIdent(name)} VALUES (${rows[0].map(() => '?').join(', ')})`);
+    for (const row of rows) insert.run(...row);
+  },
+  seal() { db.exec('COMMIT'); },
+  savepoint(op: 'save' | 'keep' | 'undo', name: string) {
+    const release = `RELEASE ${quoteIdent(name)}`;
+    db.exec(op === 'save' ? `SAVEPOINT ${quoteIdent(name)}` : op === 'keep' ? release : `ROLLBACK TO ${quoteIdent(name)}; ${release}`);
+  },
+  totalChanges: () => String(all('SELECT total_changes() AS n')[0].n),
+  snapshot: (tables: string[]) => tables.map((table) => {
+    const key = rowKey(detail('main', table).columns);
+    const s = prepare(`SELECT ${key}, * FROM ${quoteIdent(table)}`);
+    s.setReturnArrays(true);
+    return new Map((s.all() as unknown[][]).map(([id, ...cells]) => [String(id), cells.map(cell)]));
+  }),
   listTables,
   describeTable: detail,
   completion: () => listTables().map((t) => ({
@@ -70,6 +100,10 @@ const methods = {
       // SQLite's own parser tells us where the first statement ends.
       const used = statement.sourceSQL.length;
       statement.setReturnArrays(true);
+      const first = statement.sourceSQL.replace(/^(\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+/, '').split(/[\s(]/)[0].toUpperCase();
+      if (fileMode && !DATA_COMMANDS.includes(first)) {
+        throw new BeehiveError('UNSUPPORTED', `${first} is not available for JSON and Excel files. Use SELECT, INSERT, UPDATE or DELETE; run BEGIN, COMMIT and ROLLBACK on their own.`);
+      }
       const columns: string[] = statement.columns().map((c: any) => c.name);
       const command = statement.sourceSQL.replace(/^(\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+/, '').split(/\s/)[0].toUpperCase();
       const rows: Cell[][] = [];
@@ -95,14 +129,21 @@ const methods = {
   },
   browse(req: BrowseRequest) {
     const { columns } = detail(req.schema, req.table);
-    const q = buildBrowse(dialect, columns, req);
+    const key = fileMode ? rowKey(columns) : undefined;
+    // For files the rowid travels beside the rows, as their address, and fixes their order.
+    const all = key ? [{ name: key, type: 'INTEGER', nullable: false, defaultValue: null, primaryKey: 1 }, ...columns] : columns;
+    const q = buildBrowse(dialect, all, req);
     const s = prepare(q.sql);
     s.setReturnArrays(true);
-    const rows = (s.all(...q.params) as unknown[][]).map((r) => r.map(cell));
-    return { columns, rows: rows.slice(0, q.limit), hasMore: rows.length > q.limit, editable: columns.some((c) => c.primaryKey) };
+    const fetched = (s.all(...q.params) as unknown[][]).map((r) => r.map(cell));
+    const rows = fetched.slice(0, q.limit);
+    const hasMore = fetched.length > q.limit;
+    if (key) return { columns, rows: rows.map((r) => r.slice(1)), rowKey: key, rowKeys: rows.map((r) => r[0]), hasMore, editable: true };
+    return { columns, rows, hasMore, editable: columns.some((c) => c.primaryKey) };
   },
   applyChanges(schema: string, table: string, changes: RowChange[]) {
-    const { columns } = detail(schema, table);
+    let { columns } = detail(schema, table);
+    if (fileMode) columns = [{ name: rowKey(columns), type: 'INTEGER', nullable: false, defaultValue: null, primaryKey: 1 }, ...columns.map((c) => ({ ...c, primaryKey: 0 }))];
     db.exec('SAVEPOINT beehive_edit'); // works both inside and outside a transaction
     try {
       for (const change of changes) {
@@ -117,7 +158,16 @@ const methods = {
       throw e;
     }
   },
-  quote: quoteIdent,
+  applyDdl(statements: string[]) {
+    db.exec('SAVEPOINT beehive_ddl');
+    try {
+      for (const sql of statements) db.exec(sql);
+      db.exec('RELEASE beehive_ddl');
+    } catch (e) {
+      if (db.isTransaction) db.exec('ROLLBACK TO beehive_ddl; RELEASE beehive_ddl');
+      throw e;
+    }
+  },
 };
 
 process.on('message', ({ id, method, args }: { id: number; method: keyof typeof methods; args: unknown[] }) => {

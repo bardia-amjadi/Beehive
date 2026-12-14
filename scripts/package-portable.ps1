@@ -13,7 +13,7 @@ Invoke-WebRequest "https://raw.githubusercontent.com/nodejs/node/v$node/LICENSE"
 
 $env:BEEHIVE_DATA_DIR = Join-Path ([IO.Path]::GetTempPath()) 'beehive-smoke'
 $reply = '{"id":1,"method":"providers.list"}' | & "$out/beehive-node.exe" "$out/backend/main.cjs" | ConvertFrom-Json
-if (($reply.result | Where-Object installed).Count -ne 2) { throw "Packaged backend smoke test failed: $($reply | ConvertTo-Json -Depth 5)" }
+if (($reply.result | Where-Object installed).Count -ne 6) { throw "Packaged backend smoke test failed: $($reply | ConvertTo-Json -Depth 5)" }
 
 $zip = "dist/Beehive-Portable-v$version.zip"
 Compress-Archive "$out/*" $zip

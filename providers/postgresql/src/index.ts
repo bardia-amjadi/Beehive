@@ -1,11 +1,11 @@
 import pg from 'pg';
 import type { BrowseRequest, ConnectionProfile, ResultSet, RowChange, TableDetail } from '../../../packages/contracts/src/index';
 import {
-  BeehiveError, buildBrowse, buildChange, serial,
+  BeehiveError, buildBrowse, buildChange, quoteIdent, serial,
   type Dialect, type ExecuteOptions, type Provider, type Session,
 } from '../../../packages/database-core/src/index';
 
-const dialect: Dialect = { placeholder: (i) => `$${i}`, asText: (q) => `${q}::text`, like: 'ILIKE' };
+const dialect: Dialect = { quote: quoteIdent, escape: "ESCAPE '\\'", emptyInsert: 'DEFAULT VALUES', placeholder: (i) => `$${i}`, asText: (q) => `${q}::text`, like: 'ILIKE' };
 /** Keep every value as the server's own text form. */
 const rawTypes = { getTypeParser: () => (v: unknown) => v } as unknown as pg.CustomTypesConfig;
 
@@ -75,7 +75,14 @@ class PgSession implements Session {
         name: name!, refSchema: refSchema!, refTable: refTable!,
         columns: JSON.parse(cols!) as string[], refColumns: JSON.parse(refCols!) as string[],
       }));
-    return { columns, indexes, foreignKeys };
+    const constraints = (await this.rows(`
+      SELECT conname, contype, pg_get_constraintdef(oid) FROM pg_constraint
+      WHERE conrelid = ${oid} AND contype IN ('c','u','p') ORDER BY contype, conname`, rel))
+      .map(([name, type, definition]) => ({
+        name: name!, definition: definition!,
+        type: type === 'c' ? 'check' as const : type === 'u' ? 'unique' as const : 'primary key' as const,
+      }));
+    return { columns, indexes, foreignKeys, constraints };
   }
 
   describeTable(schema: string, table: string) { return this.lock(() => this.detail(schema, table)); }
@@ -165,6 +172,20 @@ class PgSession implements Session {
         await this.client.query(nested ? 'RELEASE SAVEPOINT beehive_edit' : 'COMMIT');
       } catch (e) {
         await this.client.query(nested ? 'ROLLBACK TO SAVEPOINT beehive_edit' : 'ROLLBACK');
+        throw e;
+      }
+    });
+  }
+
+  applyDdl(statements: string[]) {
+    return this.lock(async () => {
+      const nested = this.status !== 'I';
+      await this.client.query(nested ? 'SAVEPOINT beehive_ddl' : 'BEGIN');
+      try {
+        for (const sql of statements) await this.client.query(sql);
+        await this.client.query(nested ? 'RELEASE SAVEPOINT beehive_ddl' : 'COMMIT');
+      } catch (e) {
+        await this.client.query(nested ? 'ROLLBACK TO SAVEPOINT beehive_ddl' : 'ROLLBACK');
         throw e;
       }
     });

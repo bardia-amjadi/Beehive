@@ -15,6 +15,8 @@ export interface Session {
   cancel(): Promise<void>;
   browse(request: BrowseRequest): Promise<BrowseResult>;
   applyChanges(schema: string, table: string, changes: RowChange[]): Promise<void>;
+  /** Runs generated DDL, atomically where the database allows it. */
+  applyDdl(statements: string[]): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -28,6 +30,10 @@ export class BeehiveError extends Error {
 }
 
 export interface Dialect {
+  quote(name: string): string;
+  /** ESCAPE clause naming backslash, written in this database's string syntax. */
+  escape: string;
+  emptyInsert: string;
   placeholder(index: number): string;
   /** Expression that renders a column as text, for "contains" searches. */
   asText(quoted: string): string;
@@ -35,7 +41,7 @@ export interface Dialect {
 }
 
 export const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`;
-const qualified = (schema: string, table: string) => `${quoteIdent(schema)}.${quoteIdent(table)}`;
+const qualified = (d: Dialect, schema: string, table: string) => `${d.quote(schema)}.${d.quote(table)}`;
 
 function assertColumn(columns: ColumnInfo[], name: string) {
   if (!columns.some((c) => c.name === name)) throw new BeehiveError('INVALID_INPUT', `Unknown column: ${name}`);
@@ -48,11 +54,11 @@ export function buildBrowse(dialect: Dialect, columns: ColumnInfo[], req: Browse
   if (req.filter) {
     const { column, op, value } = req.filter;
     assertColumn(columns, column);
-    const q = quoteIdent(column);
+    const q = dialect.quote(column);
     if (op === 'is null' || op === 'is not null') where = ` WHERE ${q} ${op.toUpperCase()}`;
     else if (op === 'contains') {
       params.push(`%${value.replace(/[\\%_]/g, '\\$&')}%`);
-      where = ` WHERE ${dialect.asText(q)} ${dialect.like} ${dialect.placeholder(1)} ESCAPE '\\'`;
+      where = ` WHERE ${dialect.asText(q)} ${dialect.like} ${dialect.placeholder(1)} ${dialect.escape}`;
     } else if (['=', '<>', '<', '>'].includes(op)) {
       params.push(value);
       where = ` WHERE ${q} ${op} ${dialect.placeholder(1)}`;
@@ -62,15 +68,15 @@ export function buildBrowse(dialect: Dialect, columns: ColumnInfo[], req: Browse
   const order: string[] = [];
   if (req.sort) {
     assertColumn(columns, req.sort.column);
-    order.push(`${quoteIdent(req.sort.column)} ${req.sort.descending ? 'DESC' : 'ASC'}`);
+    order.push(`${dialect.quote(req.sort.column)} ${req.sort.descending ? 'DESC' : 'ASC'}`);
   }
   for (const c of columns.filter((c) => c.primaryKey).sort((a, b) => a.primaryKey - b.primaryKey)) {
-    if (c.name !== req.sort?.column) order.push(quoteIdent(c.name));
+    if (c.name !== req.sort?.column) order.push(dialect.quote(c.name));
   }
   const limit = Math.min(Math.max(Math.trunc(req.limit) || 100, 1), 1000);
   const offset = Math.max(Math.trunc(req.offset) || 0, 0);
-  const list = columns.map((c) => quoteIdent(c.name)).join(', ');
-  const sql = `SELECT ${list} FROM ${qualified(req.schema, req.table)}${where}`
+  const list = columns.map((c) => dialect.quote(c.name)).join(', ');
+  const sql = `SELECT ${list} FROM ${qualified(dialect, req.schema, req.table)}${where}`
     + (order.length ? ` ORDER BY ${order.join(', ')}` : '') + ` LIMIT ${limit + 1} OFFSET ${offset}`;
   return { sql, params, limit };
 }
@@ -79,24 +85,24 @@ export function buildBrowse(dialect: Dialect, columns: ColumnInfo[], req: Browse
 export function buildChange(dialect: Dialect, schema: string, table: string, columns: ColumnInfo[], change: RowChange) {
   const params: Cell[] = [];
   const bind = (v: Cell) => dialect.placeholder(params.push(v));
-  const target = qualified(schema, table);
+  const target = qualified(dialect, schema, table);
   const entries = (o: Record<string, Cell>) => {
     Object.keys(o).forEach((k) => assertColumn(columns, k));
     return Object.entries(o);
   };
   if (change.kind === 'insert') {
     const e = entries(change.values);
-    if (!e.length) return { sql: `INSERT INTO ${target} DEFAULT VALUES`, params };
-    const names = e.map(([k]) => quoteIdent(k)).join(', ');
+    if (!e.length) return { sql: `INSERT INTO ${target} ${dialect.emptyInsert}`, params };
+    const names = e.map(([k]) => dialect.quote(k)).join(', ');
     return { sql: `INSERT INTO ${target} (${names}) VALUES (${e.map(([, v]) => bind(v)).join(', ')})`, params };
   }
   const pk = columns.filter((c) => c.primaryKey).map((c) => c.name);
   if (!pk.length || pk.some((k) => change.key[k] === undefined || change.key[k] === null)) {
     throw new BeehiveError('NOT_EDITABLE', 'Editing needs a complete, non-NULL primary key');
   }
-  const where = () => pk.map((k) => `${quoteIdent(k)} = ${bind(change.key[k])}`).join(' AND ');
+  const where = () => pk.map((k) => `${dialect.quote(k)} = ${bind(change.key[k])}`).join(' AND ');
   if (change.kind === 'delete') return { sql: `DELETE FROM ${target} WHERE ${where()}`, params };
-  const set = entries(change.values).map(([k, v]) => `${quoteIdent(k)} = ${bind(v)}`).join(', ');
+  const set = entries(change.values).map(([k, v]) => `${dialect.quote(k)} = ${bind(v)}`).join(', ');
   if (!set) throw new BeehiveError('INVALID_INPUT', 'Nothing to update');
   return { sql: `UPDATE ${target} SET ${set} WHERE ${where()}`, params };
 }

@@ -1,28 +1,13 @@
 // Drives the built sidecar over stdio, against real databases.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, appendFileSync, cpSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { createInterface } from 'node:readline';
 import os from 'node:os';
+import { start, targets } from './harness.mjs';
 import path from 'node:path';
 
 const backend = path.resolve('apps/desktop/src-tauri/resources/backend');
-
-function start(providers = path.join(backend, 'providers')) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'bh-'));
-  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(backend, 'main.cjs')],
-    { env: { ...process.env, BEEHIVE_DATA_DIR: dir, BEEHIVE_PROVIDERS_DIR: providers }, stdio: ['pipe', 'pipe', 'inherit'] });
-  const waiting = new Map(); let n = 0;
-  createInterface({ input: child.stdout }).on('line', (l) => { const m = JSON.parse(l); waiting.get(m.id)(m); });
-  const call = (method, params) => new Promise((resolve, reject) => {
-    const id = ++n;
-    waiting.set(id, (m) => m.error ? reject(Object.assign(new Error(m.error.message), m.error)) : resolve(m.result));
-    child.stdin.write(JSON.stringify({ id, method, params }) + '\n');
-  });
-  return { call, dir, stop: () => new Promise((r) => { child.on('exit', r); child.stdin.end(); }) };
-}
 
 async function suite(t, b, profile, password, { schema, setup, slow }) {
   const saved = await b.call('connections.save', { profile: { ...profile, password: 'must-not-persist' } });
@@ -98,14 +83,16 @@ async function suite(t, b, profile, password, { schema, setup, slow }) {
   await run('DROP TABLE bh_person; DROP TABLE bh_city');
 }
 
-const setup = `CREATE TABLE bh_city (id INTEGER PRIMARY KEY, name TEXT);
-  CREATE TABLE bh_person (id INTEGER PRIMARY KEY, name TEXT NOT NULL, city_id INTEGER REFERENCES bh_city(id));
+const setup = `DROP TABLE IF EXISTS bh_person; DROP TABLE IF EXISTS bh_city;
+  CREATE TABLE bh_city (id INTEGER PRIMARY KEY, name TEXT);
+  CREATE TABLE bh_person (id INTEGER PRIMARY KEY, name VARCHAR(100) NOT NULL, city_id INTEGER REFERENCES bh_city(id));
   CREATE INDEX bh_person_name ON bh_person(name);
   INSERT INTO bh_city VALUES (1, 'Tehran');
   INSERT INTO bh_person VALUES (1, 'Ana', 1), (2, 'Bo_b', 1), (3, 'Cyrus', NULL);`;
 
 test('SQLite', async (t) => {
   const b = start();
+  t.after(() => b.stop().catch(() => {}));
   const file = path.join(b.dir, 'sample.db');
   new DatabaseSync(file).close();
   writeFileSync(file, '');
@@ -117,23 +104,25 @@ test('SQLite', async (t) => {
   await b.stop();
 });
 
-test('PostgreSQL', { skip: process.env.BEEHIVE_PG_PASSWORD ? false : 'set BEEHIVE_PG_PASSWORD to run' }, async (t) => {
-  const b = start();
-  const profile = {
-    provider: 'postgresql', name: 'pg', host: process.env.BEEHIVE_PG_HOST ?? '127.0.0.1',
-    port: Number(process.env.BEEHIVE_PG_PORT ?? 5432), database: process.env.BEEHIVE_PG_DATABASE ?? 'postgres',
-    username: process.env.BEEHIVE_PG_USER ?? 'postgres',
-  };
-  await suite(t, b, profile, process.env.BEEHIVE_PG_PASSWORD, { schema: 'public', setup, slow: 'SELECT pg_sleep(30)' });
-  await assert.rejects(b.call('connections.test', { profile, password: 'wrong-password' }), /authentication failed/);
-  await b.stop();
-});
+for (const target of targets().slice(1)) {
+  test(target.name, { skip: target.skip }, async (t) => {
+    const b = start();
+    t.after(() => b.stop().catch(() => {}));
+    const profile = target.profile(b.dir);
+    const slow = profile.provider === 'postgresql' ? 'SELECT pg_sleep(30)'
+      : 'SELECT COUNT(*) FROM information_schema.columns a, information_schema.columns b, information_schema.columns c';
+    await suite(t, b, profile, target.password, { schema: target.schema, setup, slow });
+    await assert.rejects(b.call('connections.test', { profile, password: 'wrong-password' }), /authentication failed|Access denied/);
+    await b.stop();
+  });
+}
 
-test('tampered provider is refused', async () => {
+test('tampered provider is refused', async (t) => {
   const copy = mkdtempSync(path.join(os.tmpdir(), 'bh-prov-'));
   cpSync(path.join(backend, 'providers'), copy, { recursive: true });
   appendFileSync(path.join(copy, 'sqlite', 'index.cjs'), '\n// changed');
   const b = start(copy);
+  t.after(() => b.stop().catch(() => {}));
   const sqlite = (await b.call('providers.list')).find((p) => p.id === 'sqlite');
   assert.equal(sqlite.installed, false);
   assert.match(sqlite.problem, /Integrity/);
