@@ -3,6 +3,13 @@
 - Credentials: Windows Credential Manager, never in the app database. Non-Windows builds cannot save passwords.
 - Query history is stored unencrypted in the user's app data folder. `PASSWORD '...'` literals are masked,
   but other secrets written into SQL are not. Set history retention to 0 to keep only favorites.
+- SSH passwords and key passphrases are stored like database passwords. A server's fingerprint must be trusted
+  once; a changed fingerprint refuses the connection. The tunnel listens on 127.0.0.1 only while connected, and
+  other programs on the same computer can reach it during that time (the database still asks for its password).
+- Read-only is enforced by the database for PostgreSQL, MySQL, MariaDB and SQLite. SQL Server has no such
+  session setting, so there it rests on a check of each statement; use a read-only database user for real protection.
+- The update check downloads `version.json` over HTTPS and only ever opens this project's release pages.
+  Downloads are not signed yet; compare them with `SHA256SUMS.txt`.
 - IPC is stdio only; the webview has a restrictive CSP and only the dialog-open permission.
 - Component hashes detect corruption. They are not a defence against someone who can write to the install
   folder; that needs signed manifests and code signing (not yet done).

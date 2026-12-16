@@ -1,3 +1,5 @@
+import { connect } from 'node:net';
+import { tlsOptions } from '../../../packages/database-core/src/tls';
 /** MySQL and MariaDB share a wire protocol, so they share this implementation. */
 import mysql from 'mysql2';
 import type { BrowseRequest, Cell, ConnectionProfile, ResultSet, RowChange, TableDetail } from '../../../packages/contracts/src/index';
@@ -13,9 +15,12 @@ const dialect: Dialect = {
 };
 
 function options(p: ConnectionProfile, password?: string): mysql.ConnectionOptions {
+  const tls = tlsOptions(p);
   return {
     host: p.host, port: p.port ?? 3306, database: p.database || undefined, user: p.username, password: password ?? '',
-    ssl: !p.ssl || p.ssl === 'disable' ? undefined : { rejectUnauthorized: p.ssl === 'verify-full' },
+    ssl: tls && { ca: tls.ca, cert: tls.cert, key: tls.key, rejectUnauthorized: tls.rejectUnauthorized, verifyIdentity: p.ssl === 'verify-full' },
+    // Through a tunnel the host name stays the server's, so certificate checks still apply to it.
+    ...(p.via && { stream: () => connect(p.via!.port, p.via!.host) }),
     connectTimeout: (p.timeoutSeconds ?? 15) * 1000, multipleStatements: true, charset: 'utf8mb4',
   };
 }

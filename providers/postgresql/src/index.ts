@@ -4,6 +4,7 @@ import {
   BeehiveError, buildBrowse, buildChange, quoteIdent, serial,
   type Dialect, type ExecuteOptions, type Provider, type Session,
 } from '../../../packages/database-core/src/index';
+import { tlsOptions } from '../../../packages/database-core/src/tls';
 
 const dialect: Dialect = { quote: quoteIdent, escape: "ESCAPE '\\'", emptyInsert: 'DEFAULT VALUES', placeholder: (i) => `$${i}`, asText: (q) => `${q}::text`, like: 'ILIKE' };
 /** Keep every value as the server's own text form. */
@@ -11,8 +12,8 @@ const rawTypes = { getTypeParser: () => (v: unknown) => v } as unknown as pg.Cus
 
 function config(p: ConnectionProfile, password?: string): pg.ClientConfig {
   return {
-    host: p.host, port: p.port ?? 5432, database: p.database || 'postgres', user: p.username, password: password ?? '',
-    ssl: !p.ssl || p.ssl === 'disable' ? false : { rejectUnauthorized: p.ssl === 'verify-full' },
+    host: p.via?.host ?? p.host, port: p.via?.port ?? p.port ?? 5432, database: p.database || 'postgres', user: p.username, password: password ?? '',
+    ssl: tlsOptions(p) ?? false,
     connectionTimeoutMillis: (p.timeoutSeconds ?? 15) * 1000,
     application_name: 'Beehive', types: rawTypes,
   };

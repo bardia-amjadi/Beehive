@@ -13,6 +13,8 @@ export interface Session {
   completion(): Promise<CompletionTable[]>;
   execute(sql: string, options: ExecuteOptions): Promise<ExecuteOutput>;
   cancel(): Promise<void>;
+  /** For databases whose plans cannot be asked for with one statement. */
+  plan?(sql: string): Promise<import('../../contracts/src/index').PlanNode>;
   browse(request: BrowseRequest): Promise<BrowseResult>;
   applyChanges(schema: string, table: string, changes: RowChange[]): Promise<void>;
   /** Runs generated DDL, atomically where the database allows it. */

@@ -87,3 +87,62 @@ test('Excel source', async (t) => {
   writeFileSync(junk, 'nope');
   await assert.rejects(connect(b, 'excel', junk), /Not a readable/);
 });
+
+test('CSV source', async (t) => {
+  const b = start();
+  t.after(() => b.stop().catch(() => {}));
+  const file = path.join(b.dir, 'people.csv');
+  const text = '\uFEFFid;name;note\r\n1;"Ann; ""A""";007\r\n2;Bo;"two\r\nlines"\r\n3;Cy;\r\n';
+  writeFileSync(file, text);
+  const id = await connect(b, 'csv', file);
+  assert.deepEqual((await b.call('schema.tables', { id })).map((x) => x.name), ['people']);
+  const run = async (sql) => (await b.call('query.execute', { id, sql })).results[0].rows;
+  assert.deepEqual(await run('SELECT id, name, note FROM people ORDER BY id'), [['1', 'Ann; "A"', '007'], ['2', 'Bo', 'two\r\nlines'], ['3', 'Cy', '']]);
+  assert.equal(readFileSync(file, 'utf8'), text);
+
+  await run("UPDATE people SET name = 'B, o' WHERE id = '2'");
+  // Untouched rows keep their exact text; the delimiter, line ending and byte order mark stay.
+  assert.equal(readFileSync(file, 'utf8'), '\uFEFFid;name;note\r\n1;"Ann; ""A""";007\r\n2;"B, o";"two\r\nlines"\r\n3;Cy;\r\n'.replace('"B, o"', 'B, o'));
+  await run("INSERT INTO people (id, name, note) VALUES ('4', 'Di;x', 'n')");
+  await run("DELETE FROM people WHERE id = '1'");
+  assert.equal(readFileSync(file, 'utf8'), '\uFEFFid;name;note\r\n2;B, o;"two\r\nlines"\r\n3;Cy;\r\n4;"Di;x";n\r\n');
+  assert.ok(readdirSync(b.dir).some((f) => f.startsWith('people.before-edit-')));
+
+  const tsv = path.join(b.dir, 'p.tsv');
+  writeFileSync(tsv, 'a\tb\n1\t2\n');
+  const tid = await connect(b, 'csv', tsv);
+  assert.deepEqual((await b.call('query.execute', { id: tid, sql: 'SELECT b FROM p' })).results[0].rows, [['2']]);
+  writeFileSync(path.join(b.dir, 'bad.csv'), 'a,b\n1,2,3\n');
+  const bad = await b.call('connections.save', { profile: { provider: 'csv', name: 'bad', file: path.join(b.dir, 'bad.csv') } });
+  await assert.rejects(b.call('connections.open', { id: bad.id }), /more values/);
+});
+
+test('Parquet source', async (t) => {
+  const { execFileSync } = await import('node:child_process');
+  const b = start();
+  t.after(() => b.stop().catch(() => {}));
+  const file = path.join(b.dir, 'events.parquet');
+  const py = (code) => execFileSync('python3', ['-I', '-c', code, file], { encoding: 'utf8' });
+  py(`import sys, pyarrow as pa, pyarrow.parquet as pq
+pq.write_table(pa.table({'id': pa.array([1, 2, 9007199254740993], pa.int64()), 'name': ['a', None, 'c'], 'score': [1.5, 2.5, None], 'ok': [True, False, True]}), sys.argv[1])`);
+  const id = await connect(b, 'parquet', file);
+  const run = async (sql) => (await b.call('query.execute', { id, sql })).results[0].rows;
+  assert.deepEqual(await run('SELECT id, name, score, ok FROM events ORDER BY id'), [['1', 'a', '1.5', 'true'], ['2', null, '2.5', 'false'], ['9007199254740993', 'c', null, 'true']]);
+  await run("UPDATE events SET name = 'b', score = 7 WHERE id = '2'");
+  await run("INSERT INTO events (id, name, score, ok) VALUES ('4', 'd', '0.25', 'false')");
+  await run("DELETE FROM events WHERE id = '1'");
+  // An independent reader sees exactly the edited data, with the original types.
+  assert.equal(py(`import sys, pyarrow.parquet as pq
+t = pq.read_table(sys.argv[1]); print(t.schema.types); print(t.to_pylist())`).trim(),
+  "[DataType(int64), DataType(string), DataType(double), DataType(bool)]\n[{'id': 2, 'name': 'b', 'score': 7.0, 'ok': False}, {'id': 9007199254740993, 'name': 'c', 'score': None, 'ok': True}, {'id': 4, 'name': 'd', 'score': 0.25, 'ok': False}]");
+  assert.ok(readdirSync(b.dir).some((f) => f.startsWith('events.before-edit-')));
+  await assert.rejects(run("UPDATE events SET id = 'x' WHERE id = '2'"), /whole number/);
+
+  // Types that cannot be written back exactly make the file read-only, and nothing changes.
+  const other = path.join(b.dir, 'dates.parquet');
+  execFileSync('python3', ['-I', '-c', `import sys, datetime, pyarrow as pa, pyarrow.parquet as pq
+pq.write_table(pa.table({'d': [datetime.datetime(2026, 1, 2, 3, 4, 5)]}), sys.argv[1])`, other]);
+  const did = await connect(b, 'parquet', other);
+  assert.equal((await b.call('query.execute', { id: did, sql: 'SELECT d FROM dates' })).results[0].rows.length, 1);
+  await assert.rejects(b.call('query.execute', { id: did, sql: "UPDATE dates SET d = 'x'" }), /read-only here/);
+});

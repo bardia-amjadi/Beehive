@@ -51,7 +51,7 @@ const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest(
 const stampOf = async (file: string) => { const s = await stat(file); return `${s.mtimeMs}:${s.size}`; };
 const changedOutside = () => new BeehiveError('CONFLICT', 'The file changed outside Beehive. Refresh to load the new version, then make the change again. Nothing was saved.');
 
-export async function openFile(file: string, limit: number, parse: (bytes: Buffer) => FileDocument): Promise<Session> {
+export async function openFile(file: string, limit: number, parse: (bytes: Buffer) => FileDocument | Promise<FileDocument>): Promise<Session> {
   const queue = serial();
   let document: FileDocument, names: string[] = [], before: Snapshot = [];
   let hash = '', stamp = '', inTransaction = false, version = 0, backedUp = false;
@@ -64,7 +64,7 @@ export async function openFile(file: string, limit: number, parse: (bytes: Buffe
     stamp = await stampOf(file);
     const bytes = await readFile(file);
     hash = digest(bytes);
-    document = parse(bytes);
+    document = await parse(bytes);
     names = unique(document.tables.map((t) => (t.name.startsWith('sqlite_') ? `_${t.name}` : t.name)));
     await send('memory');
     for (const [n, t] of document.tables.entries()) {

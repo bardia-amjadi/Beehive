@@ -1,8 +1,23 @@
 /** Types shared by the UI, the backend sidecar and every provider. */
-export type ProviderId = 'sqlite' | 'postgresql' | 'mysql' | 'mariadb' | 'json' | 'excel';
+export type ProviderId = 'sqlite' | 'postgresql' | 'mysql' | 'mariadb' | 'sqlserver' | 'json' | 'excel' | 'cockroachdb' | 'tidb' | 'redshift' | 'csv' | 'parquet' | 'redis';
+/** Databases that speak another database's protocol share its driver and SQL dialect. */
+export type Family = 'sqlite' | 'postgresql' | 'mysql' | 'sqlserver' | 'json' | 'excel' | 'csv' | 'parquet' | 'redis';
+export const FAMILY: Record<ProviderId, Family> = {
+  sqlite: 'sqlite', postgresql: 'postgresql', cockroachdb: 'postgresql', redshift: 'postgresql',
+  mysql: 'mysql', mariadb: 'mysql', tidb: 'mysql', sqlserver: 'sqlserver', json: 'json', excel: 'excel', csv: 'csv', parquet: 'parquet', redis: 'redis',
+};
+export const PROVIDER_IDS = Object.keys(FAMILY) as ProviderId[];
+export const family = (id: ProviderId | string): Family => FAMILY[id as ProviderId];
+export const DEFAULT_PORT: Partial<Record<ProviderId, number>> = {
+  postgresql: 5432, cockroachdb: 26257, redshift: 5439, mysql: 3306, mariadb: 3306, tidb: 4000, sqlserver: 1433, redis: 6379,
+};
+export const DEFAULT_DATABASE: Partial<Record<ProviderId, string>> = { postgresql: 'postgres', cockroachdb: 'defaultdb', redshift: 'dev', sqlserver: 'master', redis: '0' };
+export const DEFAULT_USER: Partial<Record<ProviderId, string>> = { redis: 'default', postgresql: 'postgres', cockroachdb: 'root', redshift: 'awsuser', sqlserver: 'sa or DOMAIN\\user' };
+/** The database itself can be told to refuse writes. Elsewhere only Beehive's statement check applies. */
+export const NATIVE_READ_ONLY: readonly ProviderId[] = ['sqlite', 'postgresql', 'cockroachdb', 'mysql', 'mariadb'];
 /** Sources that are a file on this computer rather than a server. */
-export const FILE_PROVIDERS: readonly ProviderId[] = ['sqlite', 'json', 'excel'];
-export type SslMode = 'disable' | 'require' | 'verify-full';
+export const FILE_PROVIDERS: readonly ProviderId[] = ['sqlite', 'json', 'excel', 'csv', 'parquet'];
+export type SslMode = 'disable' | 'require' | 'verify-ca' | 'verify-full';
 
 export interface ConnectionProfile {
   id: string;
@@ -20,6 +35,15 @@ export interface ConnectionProfile {
   timeoutSeconds?: number;
   /** SQLite database file. */
   file?: string;
+  environment?: 'development' | 'staging' | 'production';
+  /** Refuses anything that changes data until writing is unlocked for the session. */
+  readOnly?: boolean;
+  sslCa?: string; sslCert?: string; sslKey?: string;
+  sshHost?: string; sshPort?: number; sshUser?: string; sshAuth?: 'password' | 'key'; sshKeyFile?: string;
+  /** Host key the user accepted for the SSH server. */
+  sshFingerprint?: string;
+  /** Set only while connecting: the local end of an SSH tunnel to host:port. */
+  via?: { host: string; port: number };
 }
 
 export interface ProviderInfo {
@@ -131,3 +155,6 @@ export interface TransferStatus { rows: number; }
 export interface DiagramTable { name: string; columns: ColumnInfo[]; foreignKeys: ForeignKeyInfo[]; }
 export interface SchemaDiagram { tables: DiagramTable[]; truncated: boolean; }
 export interface BackupInfo { extension: 'db' | 'dump' | 'sql'; available: boolean; reason?: string; tool?: string; }
+
+export interface UpdateInfo { current: string; latest: string; newer: boolean; notes: string; date: string; url: string; }
+export interface PlanNode { title: string; target?: string; detail?: string; rows?: number; cost?: number; warning?: string; children: PlanNode[]; }

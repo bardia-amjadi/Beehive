@@ -1,7 +1,7 @@
 import type { ColumnSpec, ForeignKeySpec, SchemaChange } from '../../contracts/src/index';
 import { BeehiveError } from './index';
 
-export type DdlFlavor = 'sqlite' | 'postgresql' | 'mysql';
+export type DdlFlavor = 'sqlite' | 'postgresql' | 'mysql' | 'sqlserver';
 
 const invalid = (message: string) => new BeehiveError('INVALID_INPUT', message);
 
@@ -37,11 +37,30 @@ export function buildDdl(flavor: DdlFlavor, change: SchemaChange): string[] {
     if (!['NO ACTION', 'CASCADE', 'SET NULL', 'RESTRICT'].includes(f.onDelete)) throw invalid('Unknown ON DELETE action');
     // SQLite does not allow a schema name on the referenced table.
     const target = flavor === 'sqlite' ? q(f.refTable) : `${q(change.schema)}.${q(f.refTable)}`;
-    return `FOREIGN KEY (${list(f.columns)}) REFERENCES ${target} (${list(f.refColumns)}) ON DELETE ${f.onDelete}`;
+    // SQL Server has no RESTRICT; NO ACTION refuses the delete in the same way.
+    const onDelete = flavor === 'sqlserver' && f.onDelete === 'RESTRICT' ? 'NO ACTION' : f.onDelete;
+    return `FOREIGN KEY (${list(f.columns)}) REFERENCES ${target} (${list(f.refColumns)}) ON DELETE ${onDelete}`;
   };
   const unsupported = () => new BeehiveError('UNSUPPORTED', 'SQLite cannot make this change to an existing table');
   const alter = `ALTER TABLE ${table}`;
 
+  /** sp_rename takes names as strings. */
+  const literal = (text: string) => `N'${text.replaceAll("'", "''")}'`;
+  if (flavor === 'sqlserver') {
+    switch (change.kind) {
+      case 'renameTable': q(change.newName); return [`EXEC sp_rename ${literal(table)}, ${literal(change.newName)}`];
+      case 'renameColumn': q(change.newName); return [`EXEC sp_rename ${literal(`${table}.${q(change.column)}`)}, ${literal(change.newName)}, N'COLUMN'`];
+      case 'addColumn': return [`${alter} ADD ${column(change.column)}`];
+      case 'alterColumn': {
+        const c = change.column;
+        const value = fragment(c.defaultValue, 'Default');
+        return [`${alter} ALTER COLUMN ${q(c.name)} ${fragment(c.type, 'Data type')} ${c.nullable ? 'NULL' : 'NOT NULL'}`,
+          ...(value ? [`${alter} ADD DEFAULT ${value} FOR ${q(c.name)}`] : [])];
+      }
+      case 'dropIndex': return [`DROP INDEX ${q(change.name)} ON ${table}`];
+      case 'dropConstraint': return [`${alter} DROP CONSTRAINT ${q(change.name)}`];
+    }
+  }
   switch (change.kind) {
     case 'createTable': {
       if (!change.columns.length) throw invalid('Add at least one column');

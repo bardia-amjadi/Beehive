@@ -5,6 +5,11 @@ add the id to `ProviderId` and to `KNOWN` in `registry.ts`, list it in `scripts/
 connection dialog for its options, and add it to `tests/backend.test.mjs`.
 
 ## Current limitations
+- CockroachDB, TiDB and Redshift reuse the PostgreSQL and MySQL drivers. They are untested against the real products. Backup and the query plan viewer are not offered for them, and TiDB and Redshift rely on Beehive's statement check for read-only.
+- Redis shows the selected database's keys as one table (key, type, ttl, value). Strings, hashes, lists, sets and sorted sets can be edited as text or JSON; collections over 1000 elements and streams are read-only. The editor runs Redis commands, one per line; blocking commands and SELECT are refused. Keys are scanned up to 20000 at a time.
+- Parquet files are rewritten whole on save. Files with dates, decimals, nested or other types Beehive cannot write back exactly open read-only.
+- SQL Server has not yet been run against a real server outside the CI workflow. Backup and restore are not offered for it.
+- MySQL tools cannot verify the server name through an SSH tunnel, so backup refuses that combination.
 - JSON and Excel files are loaded into memory (100 MB and 50 MB at most). Each committed change is written back to the file; the first write in a session keeps a copy named `<name>.before-edit-<time>`.
 - Changes made to the file by other programs are loaded on the next action and are never overwritten.
 - Only data can change: no new tables or columns.
