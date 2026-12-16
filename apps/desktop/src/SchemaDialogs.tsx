@@ -7,9 +7,13 @@ import { IconButton, Switch } from './ui';
 
 export const TYPES: Record<ProviderId, string[]> = {
   sqlite: ['INTEGER', 'TEXT', 'REAL', 'NUMERIC', 'BLOB', 'DATE', 'DATETIME', 'BOOLEAN'],
-  json: [], excel: [], // read-only sources
+  json: [], excel: [], csv: [], parquet: [], redis: [], // data files have no schema editing
+  sqlserver: ['int', 'bigint', 'int IDENTITY(1,1)', 'nvarchar(255)', 'nvarchar(max)', 'bit', 'decimal(12,2)', 'float', 'date', 'datetime2', 'uniqueidentifier'],
   postgresql: ['integer', 'bigint', 'serial', 'text', 'varchar(255)', 'boolean', 'numeric(12,2)', 'double precision', 'date', 'timestamptz', 'uuid', 'jsonb'],
   mysql: ['int', 'bigint', 'int AUTO_INCREMENT', 'varchar(255)', 'text', 'boolean', 'decimal(12,2)', 'double', 'date', 'datetime', 'json'],
+  cockroachdb: ['int8', 'serial', 'string', 'varchar(255)', 'bool', 'decimal(12,2)', 'float8', 'date', 'timestamptz', 'uuid', 'jsonb'],
+  redshift: ['integer', 'bigint', 'integer identity(1,1)', 'varchar(255)', 'varchar(max)', 'boolean', 'decimal(12,2)', 'double precision', 'date', 'timestamptz', 'super'],
+  tidb: ['int', 'bigint', 'int AUTO_INCREMENT', 'varchar(255)', 'text', 'boolean', 'decimal(12,2)', 'double', 'date', 'datetime', 'json'],
   mariadb: ['int', 'bigint', 'int AUTO_INCREMENT', 'varchar(255)', 'text', 'boolean', 'decimal(12,2)', 'double', 'date', 'datetime', 'uuid'],
 };
 export const blankColumn = (): ColumnSpec => ({ name: '', type: '', nullable: true, defaultValue: '', primaryKey: false });

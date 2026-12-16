@@ -11,16 +11,16 @@ const service = createService(dataDir, process.env.BEEHIVE_PROVIDERS_DIR ?? path
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 input.on('line', async (line) => {
   let id: unknown = null;
-  let password: string | undefined;
+  let secrets: string[] = [];
   try {
     const request = JSON.parse(line);
     id = request.id;
-    password = request.params?.password;
+    secrets = [request.params?.password, request.params?.sshSecret].filter((s) => typeof s === 'string' && s);
     const result = await service.call(request.method, request.params);
     process.stdout.write(JSON.stringify({ id, result }) + '\n');
   } catch (e: any) {
     let message = String(e?.message ?? e);
-    if (password) message = message.replaceAll(password, '***');
+    for (const s of secrets) message = message.replaceAll(s, '***');
     process.stdout.write(JSON.stringify({ id, error: { code: e?.code ?? 'INTERNAL', message } }) + '\n');
   }
 });

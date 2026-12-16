@@ -1,5 +1,5 @@
 /** What to suggest at the cursor. Pure logic, so it can be tested without the editor. */
-import type { ProviderId } from '../../../packages/contracts/src/index';
+import { family, type ProviderId } from '../../../packages/contracts/src/index';
 
 export interface SchemaTable {
   schema: string;
@@ -30,6 +30,8 @@ const COMMON = ['COUNT(${1:*})', 'SUM(${1:column})', 'AVG(${1:column})', 'MIN(${
 const SQLITE = ['SUBSTR(${1:text}, ${2:start}, ${3:length})', "STRFTIME(${1:'%Y-%m-%d'}, ${2:value})", "DATE(${1:'now'})", 'GROUP_CONCAT(${1:column})', 'IFNULL(${1:value}, ${2:fallback})'];
 const POSTGRES = ['NOW()', "DATE_TRUNC(${1:'month'}, ${2:column})", 'TO_CHAR(${1:value}, ${2:format})', "STRING_AGG(${1:column}, ${2:', '})", 'ARRAY_AGG(${1:column})', 'SUBSTRING(${1:text}, ${2:start}, ${3:length})'];
 const MYSQL = ['NOW()', 'DATE_FORMAT(${1:column}, ${2:format})', 'GROUP_CONCAT(${1:column})', 'CONCAT(${1:a}, ${2:b})', 'IFNULL(${1:value}, ${2:fallback})', 'SUBSTRING(${1:text}, ${2:start}, ${3:length})'];
+
+const MSSQL = ['GETDATE()', 'DATEADD(${1:day}, ${2:1}, ${3:column})', 'DATEDIFF(${1:day}, ${2:from}, ${3:to})', 'ISNULL(${1:value}, ${2:fallback})', "STRING_AGG(${1:column}, ${2:', '})", 'SUBSTRING(${1:text}, ${2:start}, ${3:length})', 'LEN(${1:text})', 'CONCAT(${1:a}, ${2:b})'];
 
 const SNIPPETS: [string, string, string][] = [
   ['sel', 'Select rows', 'SELECT ${2:*}\nFROM ${1:table}\nLIMIT ${3:100};'],
@@ -90,8 +92,9 @@ export function contextAt(before: string): Context {
 export function suggest(text: string, offset: number, tables: SchemaTable[], provider: ProviderId): Suggestion[] {
   const { statement, cursor } = statementAt(text, offset);
   const before = statement.slice(0, cursor);
-  const mark = provider === 'mysql' || provider === 'mariadb' ? '`' : '"';
-  const ident = (n: string) => (/^[a-z_][a-z0-9_]*$/.test(n) || (mark !== '"' && /^\w+$/.test(n)) || (provider !== 'postgresql' && /^[A-Za-z_]\w*$/.test(n))
+  const fam = family(provider);
+  const mark = fam === 'mysql' ? '`' : '"';
+  const ident = (n: string) => (/^[a-z_][a-z0-9_]*$/.test(n) || (mark !== '"' && /^\w+$/.test(n)) || (fam !== 'postgresql' && /^[A-Za-z_]\w*$/.test(n))
     ? n : `${mark}${n.replaceAll(mark, mark + mark)}${mark}`);
   const used = references(statement, tables);
   const context = contextAt(before);
@@ -136,13 +139,14 @@ export function suggest(text: string, offset: number, tables: SchemaTable[], pro
     used.forEach((r) => r.table.columns.forEach((c) => out.push(column(r.table, c, 1, aliasPrefix(r)))));
     // Nothing named yet ("SELECT |"): offer every column, after the rest.
     if (!used.length) tables.slice(0, 40).forEach((t) => t.columns.forEach((c) => out.push(column(t, c, 4))));
-    const functions = [...COMMON, ...(provider === 'postgresql' ? POSTGRES : mark === '`' ? MYSQL : SQLITE)];
+    const functions = [...COMMON, ...(fam === 'postgresql' ? POSTGRES : mark === '`' ? MYSQL : fam === 'sqlserver' ? MSSQL : SQLITE)];
     functions.forEach((f) => out.push({ label: f.slice(0, f.indexOf('(')), kind: 'function', insert: f, snippet: true, group: 2 }));
     keywords(3);
     return out;
   }
 
-  if (context === 'start') SNIPPETS.forEach(([label, detail, insert]) => out.push({ label, kind: 'snippet', insert, detail, snippet: true, group: 0 }));
+  if (context === 'start') SNIPPETS.forEach(([label, detail, insert]) => out.push({ label, kind: 'snippet', detail, snippet: true, group: 0,
+    insert: fam === 'sqlserver' && label === 'sel' ? 'SELECT TOP ${3:100} ${2:*}\nFROM ${1:table};' : insert }));
   keywords(1);
   if (!['json', 'excel'].includes(provider)) keywords(2, DDL);
   if (context === 'other') tables.forEach((t) => out.push(table(t, 3)));

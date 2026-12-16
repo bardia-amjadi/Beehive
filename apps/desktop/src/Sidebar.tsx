@@ -118,6 +118,7 @@ export function Sidebar({ connections, version, on }: { connections: Connection[
                   <button className="label" title={c.description || (c.connected ? 'Connected' : 'Click to connect')} onClick={() => on.connect(c)}>
                     <Hex color={c.color} filled={c.connected} size={20}>{PROVIDER_SHORT[c.provider]}</Hex>
                     <span>{c.name}</span>
+                    {c.environment === 'production' && <em className="env">PROD</em>}
                   </button>
                   <Menu label={`Actions for ${c.name}`} items={connectionMenu(c, on, () => setRefresh((r) => ({ ...r, [c.id]: (r[c.id] ?? 0) + 1 })))} />
                 </div>

@@ -3,6 +3,7 @@ import { Blocks, Code2, Info, Monitor, Moon, Palette, ShieldCheck, Sun, Table2 }
 import type { ProviderInfo } from '../../../packages/contracts/src/index';
 import { version } from '../../../package.json';
 import type { Settings } from './settings';
+import { UpdateSettings } from './Update';
 import { Hex, PROVIDER_SHORT } from './ui';
 
 const SECTIONS = [
@@ -64,7 +65,10 @@ export function SettingsPage({ settings, providers, onChange }: { settings: Sett
           </>
         )}
         {section === 'about' && (
-          <div className="about"><Hex color="#f2b134" filled size={64} /><div><h2>Beehive Database Management</h2><p>Version {version}, by CloudPixel</p></div></div>
+          <>
+            <div className="about"><Hex color="#f2b134" filled size={64} /><div><h2>Beehive Database Management</h2><p>Version {version}, by CloudPixel</p></div></div>
+            <UpdateSettings settings={settings} onChange={onChange} />
+          </>
         )}
       </div>
     </div>

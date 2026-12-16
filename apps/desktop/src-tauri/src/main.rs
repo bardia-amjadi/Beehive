@@ -11,24 +11,41 @@ fn fail(code: &str, message: impl std::fmt::Display) -> Value {
     json!({ "code": code, "message": message.to_string() })
 }
 
+fn ssh_key(id: &str) -> String {
+    format!("{id}:ssh")
+}
+
 /// The only bridge from the UI to the backend. Passwords are written to the OS
 /// credential store here and are never returned to the webview.
 fn handle(sidecar: &Sidecar, method: &str, mut params: Value) -> Result<Value, Value> {
     let id = |v: &Value| v.as_str().map(str::to_owned);
     match method {
         "connections.save" => {
-            let password = params.as_object_mut().and_then(|p| p.remove("password"));
+            let taken = |p: &mut Value, name: &str| p.as_object_mut().and_then(|o| o.remove(name));
+            let password = taken(&mut params, "password");
+            let ssh = taken(&mut params, "sshSecret");
             let saved = sidecar.call(method, params)?;
-            if let (Some(key), Some(Value::String(secret))) = (id(&saved["id"]), password) {
-                secrets::set(&key, &secret).map_err(|e| fail("CREDENTIAL_STORE", e))?;
+            if let Some(key) = id(&saved["id"]) {
+                if let Some(Value::String(secret)) = password {
+                    secrets::set(&key, &secret).map_err(|e| fail("CREDENTIAL_STORE", e))?;
+                }
+                if let Some(Value::String(secret)) = ssh {
+                    secrets::set(&ssh_key(&key), &secret).map_err(|e| fail("CREDENTIAL_STORE", e))?;
+                }
             }
             Ok(saved)
         }
         "connections.open" | "connections.test" => {
-            let key = id(&params["id"]).or_else(|| id(&params["profile"]["id"]));
-            if params["password"].is_null() {
-                if let Some(secret) = key.and_then(|k| secrets::get(&k)) {
-                    params["password"] = Value::String(secret);
+            if let Some(key) = id(&params["id"]).or_else(|| id(&params["profile"]["id"])) {
+                if params["password"].is_null() {
+                    if let Some(secret) = secrets::get(&key) {
+                        params["password"] = Value::String(secret);
+                    }
+                }
+                if params["sshSecret"].is_null() {
+                    if let Some(secret) = secrets::get(&ssh_key(&key)) {
+                        params["sshSecret"] = Value::String(secret);
+                    }
                 }
             }
             sidecar.call(method, params)
@@ -36,8 +53,12 @@ fn handle(sidecar: &Sidecar, method: &str, mut params: Value) -> Result<Value, V
         "connections.duplicate" => {
             let source = id(&params["id"]);
             let copy = sidecar.call(method, params)?;
-            if let (Some(secret), Some(key)) = (source.and_then(|k| secrets::get(&k)), id(&copy["id"])) {
-                secrets::set(&key, &secret).map_err(|e| fail("CREDENTIAL_STORE", e))?;
+            if let (Some(from), Some(to)) = (source, id(&copy["id"])) {
+                for (old, new) in [(from.clone(), to.clone()), (ssh_key(&from), ssh_key(&to))] {
+                    if let Some(secret) = secrets::get(&old) {
+                        secrets::set(&new, &secret).map_err(|e| fail("CREDENTIAL_STORE", e))?;
+                    }
+                }
             }
             Ok(copy)
         }
@@ -46,6 +67,7 @@ fn handle(sidecar: &Sidecar, method: &str, mut params: Value) -> Result<Value, V
             let result = sidecar.call(method, params)?;
             if let Some(k) = key {
                 secrets::delete(&k);
+                secrets::delete(&ssh_key(&k));
             }
             Ok(result)
         }

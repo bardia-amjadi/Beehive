@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { MoreHorizontal, type LucideIcon } from 'lucide-react';
 import { FILE_PROVIDERS, type ProviderId } from '../../../packages/contracts/src/index';
 
-export const PROVIDER_LABEL: Record<ProviderId, string> = { sqlite: 'SQLite', postgresql: 'PostgreSQL', mysql: 'MySQL', mariadb: 'MariaDB', json: 'JSON file', excel: 'Excel file' };
-export const PROVIDER_SHORT: Record<ProviderId, string> = { sqlite: 'SL', postgresql: 'PG', mysql: 'My', mariadb: 'Ma', json: '{ }', excel: 'XL' };
+export const PROVIDER_LABEL: Record<ProviderId, string> = { sqlite: 'SQLite', postgresql: 'PostgreSQL', mysql: 'MySQL', mariadb: 'MariaDB', sqlserver: 'SQL Server', json: 'JSON file', excel: 'Excel file', cockroachdb: 'CockroachDB', tidb: 'TiDB', redshift: 'Redshift', csv: 'CSV file', parquet: 'Parquet file', redis: 'Redis' };
+export const PROVIDER_SHORT: Record<ProviderId, string> = { sqlite: 'SL', postgresql: 'PG', mysql: 'My', mariadb: 'Ma', sqlserver: 'MS', json: '{ }', excel: 'XL', cockroachdb: 'CR', tidb: 'Ti', redshift: 'RS', csv: 'CSV', parquet: 'PQ', redis: 'Rd' };
 export const isFile = (id: ProviderId) => FILE_PROVIDERS.includes(id);
-export const isDataFile = (id: ProviderId) => id === 'json' || id === 'excel';
+export const isDataFile = (id: ProviderId) => id === 'json' || id === 'excel' || id === 'csv' || id === 'parquet' || id === 'redis';
 
 /** The honeycomb cell is Beehive's mark for a connection: filled when connected. */
 export function Hex({ color, size = 28, filled, children }: { color: string; size?: number; filled?: boolean; children?: ReactNode }) {

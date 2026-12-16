@@ -1,21 +1,23 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   BrowseRequest, BrowseResult, CompletionTable, ConnectionProfile, ExecuteResult, HistoryEntry,
-  ProviderInfo, RowChange, Cell, ExportFormat, ExportRequest, ImportOptions, ImportPreview, ImportRequest, TransferStatus, SchemaDiagram, BackupInfo, SchemaChange, TableDetail, TableRef,
+  ProviderInfo, RowChange, Cell, ExportFormat, ExportRequest, ImportOptions, ImportPreview, ImportRequest, TransferStatus, SchemaDiagram, BackupInfo, UpdateInfo, PlanNode, SchemaChange, TableDetail, TableRef,
 } from '../../../packages/contracts/src/index';
 
-export type Connection = ConnectionProfile & { connected: boolean };
+export type Connection = ConnectionProfile & { connected: boolean; locked: boolean };
 
 const call = <T,>(method: string, params: object = {}) => invoke<T>('rpc', { method, params });
 export const errorText = (e: unknown) => (e as { message?: string })?.message ?? String(e);
 
 export const api = {
+  checkUpdate: (current: string) => call<UpdateInfo>('update.check', { current }),
+  openRelease: (url: string) => call('update.open', { url }),
   providers: () => call<ProviderInfo[]>('providers.list'),
   connections: () => call<Connection[]>('connections.list'),
-  save: (profile: object, password?: string) => call<ConnectionProfile>('connections.save', { profile, password }),
+  save: (profile: object, password?: string, sshSecret?: string) => call<ConnectionProfile>('connections.save', { profile, password, sshSecret }),
   duplicate: (id: string) => call<ConnectionProfile>('connections.duplicate', { id }),
   remove: (id: string) => call('connections.delete', { id }),
-  test: (profile: object, password?: string) => call('connections.test', { profile, password }),
+  test: (profile: object, password?: string, sshSecret?: string) => call('connections.test', { profile, password, sshSecret }),
   open: (id: string) => call('connections.open', { id }),
   close: (id: string) => call('connections.close', { id }),
   tables: (id: string) => call<TableRef[]>('schema.tables', { id }),
@@ -30,6 +32,8 @@ export const api = {
   completion: (id: string) => call<CompletionTable[]>('schema.completion', { id }),
   execute: (id: string, sql: string, options: { maxRows: number; autoCommit: boolean; historyLimit: number }) =>
     call<ExecuteResult>('query.execute', { id, sql, ...options }),
+  plan: (id: string, sql: string) => call<PlanNode>('query.plan', { id, sql }),
+  setLocked: (id: string, locked: boolean) => call('connections.lock', { id, locked }),
   cancel: (id: string) => call('query.cancel', { id }),
   browse: (id: string, request: BrowseRequest) => call<BrowseResult>('data.browse', { id, request }),
   apply: (id: string, schema: string, table: string, changes: RowChange[]) => call('data.apply', { id, schema, table, changes }),

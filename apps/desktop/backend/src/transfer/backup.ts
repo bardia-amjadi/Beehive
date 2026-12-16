@@ -43,7 +43,12 @@ async function tools(p: ConnectionProfile) {
 }
 
 export async function backupInfo(p: ConnectionProfile): Promise<BackupInfo> {
+  if (p.provider === 'cockroachdb' || p.provider === 'tidb' || p.provider === 'redshift') {
+    const how = { cockroachdb: 'Use BACKUP in SQL or the cockroach CLI.', tidb: 'Use TiDB Dumpling or BR.', redshift: 'Use snapshots or UNLOAD.' }[p.provider];
+    return { extension: 'sql', available: false, reason: `Backups here would not be reliable for this database. ${how}` };
+  }
   if (p.provider === 'sqlite') return { extension: 'db', available: true };
+  if (p.provider === 'sqlserver') return { extension: 'sql', available: false, reason: 'SQL Server writes backups on the server itself. Run BACKUP DATABASE in a query, or use SQL Server Management Studio.' };
   const extension = p.provider === 'postgresql' ? 'dump' : 'sql';
   if (!p.database) return { extension, available: false, reason: 'Set a database in the connection settings first.' };
   const found = await tools(p);
@@ -73,17 +78,24 @@ async function connectionArgs(p: ConnectionProfile, password: string | undefined
   const host = p.host ?? '127.0.0.1';
   if (p.provider === 'postgresql') {
     return {
-      args: ['-h', host, '-p', String(p.port ?? 5432), '-U', p.username ?? '', '-w'],
-      env: { PGPASSWORD: password ?? '', PGSSLMODE: p.ssl ?? 'disable' },
+      // With a tunnel, -h still names the server for certificate checks and PGHOSTADDR routes the traffic.
+      args: ['-h', host, '-p', String(p.via?.port ?? p.port ?? 5432), '-U', p.username ?? '', '-w'],
+      env: {
+        PGPASSWORD: password ?? '', PGSSLMODE: p.ssl ?? 'disable', ...(p.via && { PGHOSTADDR: p.via.host }),
+        ...(p.sslCa && { PGSSLROOTCERT: p.sslCa }), ...(p.sslCert && { PGSSLCERT: p.sslCert }), ...(p.sslKey && { PGSSLKEY: p.sslKey }),
+      },
     };
   }
   const maria = (await version(tool)).includes('MariaDB');
   const secure = !!p.ssl && p.ssl !== 'disable';
-  const tls = maria
-    ? (secure ? ['--ssl', ...(p.ssl === 'verify-full' ? ['--ssl-verify-server-cert'] : [])] : ['--skip-ssl'])
-    : [`--ssl-mode=${!secure ? 'DISABLED' : p.ssl === 'verify-full' ? 'VERIFY_IDENTITY' : 'REQUIRED'}`];
+  const full = p.ssl === 'verify-full';
+  if (p.via && full) throw new BeehiveError('UNSUPPORTED', 'Backup tools cannot verify the server name through an SSH tunnel. Use "verify certificate authority" for this connection.');
+  const tls = !secure ? [maria ? '--skip-ssl' : '--ssl-mode=DISABLED']
+    : maria ? ['--ssl', ...(full ? ['--ssl-verify-server-cert'] : [])]
+      : [`--ssl-mode=${full ? 'VERIFY_IDENTITY' : p.ssl === 'verify-ca' ? 'VERIFY_CA' : 'REQUIRED'}`];
+  if (secure) for (const [flag, file] of [['--ssl-ca', p.sslCa], ['--ssl-cert', p.sslCert], ['--ssl-key', p.sslKey]]) if (file) tls.push(`${flag}=${file}`);
   return {
-    args: ['--no-defaults', `--host=${host}`, `--port=${p.port ?? 3306}`, `--user=${p.username ?? ''}`, '--protocol=TCP', '--default-character-set=utf8mb4', ...tls],
+    args: ['--no-defaults', `--host=${p.via?.host ?? host}`, `--port=${p.via?.port ?? p.port ?? 3306}`, `--user=${p.username ?? ''}`, '--protocol=TCP', '--default-character-set=utf8mb4', ...tls],
     env: { MYSQL_PWD: password ?? '' },
   };
 }

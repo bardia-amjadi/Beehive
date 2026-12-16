@@ -2,11 +2,11 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import type { ProviderId, ProviderInfo } from '../../../../packages/contracts/src/index';
+import { PROVIDER_IDS, type ProviderId, type ProviderInfo } from '../../../../packages/contracts/src/index';
 import { BeehiveError, type Provider } from '../../../../packages/database-core/src/index';
 
 export const API_VERSION = 1;
-const KNOWN: ProviderId[] = ['sqlite', 'postgresql', 'mysql', 'mariadb', 'json', 'excel'];
+const KNOWN: ProviderId[] = PROVIDER_IDS;
 
 function inspect(root: string, id: ProviderId): ProviderInfo {
   const dir = path.join(root, id);

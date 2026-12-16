@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { Ban, Check, CheckCircle2, Play, Terminal, Undo2, WandSparkles, Download } from 'lucide-react';
+import { Ban, Check, CheckCircle2, Network, Play, Terminal, Undo2, WandSparkles, Download } from 'lucide-react';
 import { ExportDialog } from './Transfer';
 import { format } from 'sql-formatter';
-import type { ExecuteResult, ProviderId } from '../../../packages/contracts/src/index';
+import { family, type ExecuteResult, type ProviderId } from '../../../packages/contracts/src/index';
 import { api, errorText } from './api';
 import { Grid } from './Grid';
 import { Empty, Switch } from './ui';
 import { Confirm, type Question } from './Modal';
 import type { Settings } from './settings';
 import { destructive, monaco, schemas } from './sql';
+import { Plan } from './Plan';
+import type { PlanNode } from '../../../packages/contracts/src/index';
+import { isReadOnlySql } from '../../../packages/database-core/src/safety';
 
-export function SqlEditor({ connectionId, provider, initialSql, settings, dark, active, onRan }:
-  { connectionId: string; provider: ProviderId; initialSql: string; settings: Settings; dark: boolean; active: boolean; onRan(): void }) {
+export function SqlEditor({ connectionId, provider, production, locked, initialSql, settings, dark, active, onRan }:
+  { connectionId: string; production: boolean; locked: boolean; provider: ProviderId; initialSql: string; settings: Settings; dark: boolean; active: boolean; onRan(): void }) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor>(null);
   const [result, setResult] = useState<ExecuteResult>();
@@ -22,7 +25,12 @@ export function SqlEditor({ connectionId, provider, initialSql, settings, dark, 
   const [tab, setTab] = useState(0);
   const [question, setQuestion] = useState<Question>();
   const [height, setHeight] = useState(() => Math.max(220, Math.round(window.innerHeight * 0.42)));
+  const [plan, setPlan] = useState<PlanNode>();
   const busy = useRef(false);
+  // The editor's key bindings are registered once, so they read this through a ref.
+  const isProduction = useRef(production);
+  // A locked connection refuses the change anyway, so there is nothing to confirm.
+  isProduction.current = production && !locked;
   const runner = useRef<() => void>(() => {});
 
   /** Names first, so suggestions work at once; types and foreign keys follow. */
@@ -50,7 +58,7 @@ export function SqlEditor({ connectionId, provider, initialSql, settings, dark, 
   }, () => {});
 
   const execute = async (sql: string) => {
-    busy.current = true; setRunning(true); setError(''); setResult(undefined); setTab(0);
+    busy.current = true; setRunning(true); setError(''); setResult(undefined); setPlan(undefined); setTab(0);
     try {
       const out = await api.execute(connectionId, sql, { maxRows: settings.maxRows, autoCommit, historyLimit: settings.historyLimit });
       setResult(out);
@@ -69,10 +77,22 @@ export function SqlEditor({ connectionId, provider, initialSql, settings, dark, 
     const sql = selection && !selection.isEmpty() ? ed.getModel()!.getValueInRange(selection) : ed.getValue();
     if (!sql.trim()) return;
     const risky = destructive(sql);
-    if (risky.length) setQuestion({ title: 'Run destructive statement?', body: risky.join(';\n').slice(0, 1500), action: 'Run', run: () => void execute(sql) });
+    if (isProduction.current && !isReadOnlySql(sql)) setQuestion({ title: 'Change a production database?', body: sql.slice(0, 1500), action: 'Run on production', run: () => void execute(sql) });
+    else if (risky.length) setQuestion({ title: 'Run destructive statement?', body: risky.join(';\n').slice(0, 1500), action: 'Run', run: () => void execute(sql) });
     else void execute(sql);
   };
   runner.current = run;
+
+  const explain = async () => {
+    const ed = editor.current!;
+    const selection = ed.getSelection();
+    const sql = selection && !selection.isEmpty() ? ed.getModel()!.getValueInRange(selection) : ed.getValue();
+    if (!sql.trim() || busy.current) return;
+    busy.current = true; setRunning(true); setError(''); setResult(undefined); setPlan(undefined);
+    try { setPlan(await api.plan(connectionId, sql)); }
+    catch (e) { setError(errorText(e)); }
+    busy.current = false; setRunning(false);
+  };
 
   useEffect(() => {
     const ed = monaco.editor.create(host.current!, {
@@ -109,11 +129,12 @@ export function SqlEditor({ connectionId, provider, initialSql, settings, dark, 
     <div className="pane editor-pane">
       <div className="toolbar">
         <button className="primary" disabled={running} onClick={run} title="Ctrl+Enter or F5"><Play size={14} />Run<kbd>Ctrl ↵</kbd></button>
+        <button disabled={running} onClick={() => void explain()} title="Show how the database will run this, without running it"><Network size={14} />Explain</button>
         <button disabled={!running} onClick={() => api.cancel(connectionId).catch((e) => setError(errorText(e)))}><Ban size={14} />Cancel</button>
         <button className="quiet" onClick={() => {
           try {
             const ed = editor.current!;
-            ed.setValue(format(ed.getValue(), { language: provider === 'json' || provider === 'excel' ? 'sqlite' : provider, keywordCase: 'upper' }));
+            ed.setValue(format(ed.getValue(), { language: ['json', 'excel', 'csv', 'parquet', 'redis'].includes(family(provider)) ? 'sqlite' : provider === 'sqlserver' ? 'tsql' : provider === 'cockroachdb' || provider === 'redshift' ? 'postgresql' : provider === 'tidb' ? 'mysql' : provider as 'sqlite', keywordCase: 'upper' }));
             ed.focus(); // keep Ctrl+Enter working
           } catch (e) { setError(errorText(e)); }
         }}><WandSparkles size={14} />Format</button>
@@ -133,7 +154,7 @@ export function SqlEditor({ connectionId, provider, initialSql, settings, dark, 
       <div className="results">
         <div className="results-head">
           {result?.results.map((r, i) => <button key={i} aria-selected={i === tab} onClick={() => setTab(i)}>{r.command || 'Result'} {result.results.length > 1 ? i + 1 : ''}</button>)}
-          {!result && <span className="muted">Results</span>}
+          {!result && <span className="muted">{plan ? 'Query plan (estimated, not run)' : 'Results'}</span>}
           <span className="spacer" />
           {set?.columns.length ? <span className="muted">{set.rows.length} rows{set.truncated ? `, limited to ${settings.maxRows}` : ''}</span> : null}
           {result && <span className="badge">{result.durationMs} ms</span>}
@@ -141,7 +162,8 @@ export function SqlEditor({ connectionId, provider, initialSql, settings, dark, 
         </div>
         {running && <div className="progress" role="progressbar" aria-label="Running query" />}
         {error && <pre className="notice bad">{error}</pre>}
-        {!running && !error && !result && <Empty icon={Terminal} title="Run a query to see results">Select part of the script to run only that part.</Empty>}
+        {plan && <Plan root={plan} />}
+        {!running && !error && !result && !plan && <Empty icon={Terminal} title="Run a query to see results">Select part of the script to run only that part.</Empty>}
         {set && (set.columns.length
           ? <Grid key={`${result!.durationMs}-${tab}`} columns={set.columns} rows={set.rows} />
           : <Empty icon={CheckCircle2} title={`${set.command} completed`}>{set.affected !== null && `${set.affected} rows affected`}</Empty>)}

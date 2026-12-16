@@ -100,7 +100,7 @@ export function Structure({ connectionId, provider, schema, table, onChanged }: 
 
   if (!detail) return <div className="pane">{error ? <pre className="notice bad">{error}</pre> : <p className="hint">Reading structure…</p>}</div>;
   const object = tables.find((t) => t.name === table);
-  const readOnly = provider === 'json' || provider === 'excel' || (!!object && object.kind !== 'table');
+  const readOnly = provider === 'json' || provider === 'excel' || provider === 'csv' || provider === 'parquet' || provider === 'redis' || (!!object && object.kind !== 'table');
   const full = provider !== 'sqlite';
 
   return (

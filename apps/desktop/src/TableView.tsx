@@ -4,7 +4,7 @@ import type { ProviderId, SchemaChange } from '../../../packages/contracts/src/i
 import { DataViewer } from './DataViewer';
 import { Structure } from './Structure';
 
-export function TableView({ connectionId, provider, schema, table, pageSize, onChanged }: {
+export function TableView({ production, connectionId, provider, schema, table, pageSize, onChanged }: { production?: boolean;
   connectionId: string; provider: ProviderId; schema: string; table: string; pageSize: number; onChanged(change: SchemaChange): void;
 }) {
   const [mode, setMode] = useState<'data' | 'structure'>('data');
@@ -16,7 +16,7 @@ export function TableView({ connectionId, provider, schema, table, pageSize, onC
         <button role="tab" aria-selected={mode === 'data'} onClick={() => setMode('data')}><Rows3 size={14} />Data</button>
         <button role="tab" aria-selected={mode === 'structure'} onClick={() => setMode('structure')}><Wrench size={14} />Structure</button>
       </div>
-      <div className="viewbody" hidden={mode !== 'data'}><DataViewer key={revision} connectionId={connectionId} schema={schema} table={table} pageSize={pageSize} /></div>
+      <div className="viewbody" hidden={mode !== 'data'}><DataViewer production={production} key={revision} connectionId={connectionId} schema={schema} table={table} pageSize={pageSize} /></div>
       {mode === 'structure' && <div className="viewbody"><Structure connectionId={connectionId} provider={provider} schema={schema} table={table}
         onChanged={(c) => { setRevision((r) => r + 1); onChanged(c); }} /></div>}
     </div>

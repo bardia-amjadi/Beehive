@@ -2,11 +2,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import type { ConnectionProfile, HistoryEntry } from '../../../../packages/contracts/src/index';
+import { PROVIDER_IDS, type ConnectionProfile, type HistoryEntry } from '../../../../packages/contracts/src/index';
 import { BeehiveError } from '../../../../packages/database-core/src/index';
 
 const FIELDS = ['provider', 'name', 'group', 'color', 'description', 'favorite', 'host', 'port',
-  'database', 'username', 'ssl', 'timeoutSeconds', 'file'] as const;
+  'database', 'username', 'ssl', 'timeoutSeconds', 'file', 'environment', 'readOnly',
+  'sslCa', 'sslCert', 'sslKey', 'sshHost', 'sshPort', 'sshUser', 'sshAuth', 'sshKeyFile', 'sshFingerprint'] as const;
 
 /** Keeps passwords written inside SQL (CREATE USER ... PASSWORD 'x') out of history. */
 export const redact = (sql: string) =>
@@ -42,7 +43,7 @@ export class Store {
     const out: any = { id: typeof input?.id === 'string' && input.id ? input.id : randomUUID() };
     for (const f of FIELDS) if (input?.[f] !== undefined) out[f] = input[f];
     if (!out.name?.trim()) throw new BeehiveError('INVALID_INPUT', 'Give the connection a name');
-    if (!['sqlite', 'postgresql', 'mysql', 'mariadb', 'json', 'excel'].includes(out.provider)) throw new BeehiveError('INVALID_INPUT', 'Unknown provider');
+    if (!PROVIDER_IDS.includes(out.provider)) throw new BeehiveError('INVALID_INPUT', 'Unknown provider');
     if (out.port !== undefined && !(Number.isInteger(out.port) && out.port > 0 && out.port < 65536)) {
       throw new BeehiveError('INVALID_INPUT', 'Port must be between 1 and 65535');
     }

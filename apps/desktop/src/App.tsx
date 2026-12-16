@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Clock3, Database, Eye, Hexagon, Network, PanelLeft, Plug, Plus, Search, Settings as Gear, SquarePen, SunMoon, Table2, TriangleAlert, X } from 'lucide-react';
-import type { ProviderInfo, TableRef } from '../../../packages/contracts/src/index';
+import { family, type ProviderInfo, type TableRef } from '../../../packages/contracts/src/index';
 import { api, errorText, type Connection } from './api';
 import { ConnectionDialog } from './ConnectionDialog';
 import { TableView } from './TableView';
@@ -12,10 +12,12 @@ import { Diagram } from './Diagram';
 import { BackupDialog } from './Backup';
 import { Home } from './Home';
 import { Palette, type Command } from './Palette';
+import { SafetyBar } from './SafetyBar';
 import { SettingsPage } from './SettingsPage';
 import { loadSettings, storeSettings } from './settings';
 import { Sidebar, type ConnectionActions } from './Sidebar';
 import { SqlEditor } from './SqlEditor';
+import { UpdateNotice } from './Update';
 import { Hex, IconButton, isFile, PROVIDER_LABEL } from './ui';
 import type { HistoryEntry, TableRef as Ref } from '../../../packages/contracts/src/index';
 
@@ -73,7 +75,7 @@ export function App() {
 
   /** The schema to use when the user did not pick one. */
   const defaultSchema = (c: Connection, tables: Ref[]) => {
-    const first = isFile(c.provider) ? 'main' : c.provider === 'postgresql' ? 'public' : c.database || tables[0]?.schema;
+    const first = isFile(c.provider) ? 'main' : family(c.provider) === 'redis' ? tables[0]?.schema : family(c.provider) === 'postgresql' ? 'public' : c.provider === 'sqlserver' ? 'dbo' : c.database || tables[0]?.schema;
     if (!first) throw new Error('Set a database in the connection settings first');
     return first;
   };
@@ -193,13 +195,17 @@ export function App() {
             )}
             {tabs.map((t) => (
               <div key={t.key} className="tabpage" hidden={t.key !== current}>
+                <SafetyBar connection={connections.find((c) => c.id === t.connectionId)} onLock={(c, locked) => {
+                  if (locked) attempt(() => api.setLocked(c.id, true));
+                  else setQuestion({ title: `Allow changes to ${c.name}?`, body: 'Writing stays unlocked until you lock it again or disconnect.', action: 'Unlock writing', run: () => attempt(() => api.setLocked(c.id, false)) });
+                }} />
                 {t.kind === 'sql'
-                  ? <SqlEditor connectionId={t.connectionId} provider={connections.find((c) => c.id === t.connectionId)?.provider ?? 'sqlite'}
+                  ? <SqlEditor connectionId={t.connectionId} production={connections.find((c) => c.id === t.connectionId)?.environment === 'production'} locked={!!connections.find((c) => c.id === t.connectionId)?.locked} provider={connections.find((c) => c.id === t.connectionId)?.provider ?? 'sqlite'}
                       initialSql={t.sql} settings={settings} dark={dark} active={t.key === current} onRan={() => setVersion((v) => v + 1)} />
                   : t.kind === 'diagram'
                   ? <Diagram connectionId={t.connectionId} schema={t.schema}
                       onOpen={(name) => { const c = connections.find((x) => x.id === t.connectionId); if (c) actions.openTable(c, { schema: t.schema, name, kind: 'table' }); }} />
-                  : <TableView connectionId={t.connectionId} provider={connections.find((c) => c.id === t.connectionId)?.provider ?? 'sqlite'}
+                  : <TableView production={connections.find((c) => c.id === t.connectionId)?.environment === 'production'} connectionId={t.connectionId} provider={connections.find((c) => c.id === t.connectionId)?.provider ?? 'sqlite'}
                       schema={t.schema} table={t.table} pageSize={settings.pageSize} onChanged={(change) => {
                         setVersion((v) => v + 1);
                         if (change.kind === 'dropTable' || change.kind === 'renameTable') close(t.key);
@@ -212,7 +218,7 @@ export function App() {
       <footer>
         {view === 'work' && active
           ? <><i className="dot" style={{ background: active.color }} /><span>{active.name}</span><span>{PROVIDER_LABEL[active.provider]}</span>
-              <span>{isFile(active.provider) ? active.file : `${active.username}@${active.host}:${active.port}/${active.database ?? ''}`}</span></>
+              <span>{isFile(active.provider) ? active.file : `${active.username ? active.username + '@' : ''}${active.host}:${active.port}/${active.database ?? ''}`}</span></>
           : <span>{connections.filter((c) => c.connected).length} connected</span>}
         <span className="spacer" />
         <span>Ctrl+K to search</span>
@@ -229,6 +235,7 @@ export function App() {
         }} />}
       {backup && <BackupDialog connection={backup} onClose={() => setBackup(undefined)} onRestored={() => setVersion((v) => v + 1)} />}
       {palette && <Palette commands={commands} onClose={() => setPalette(undefined)} />}
+      <UpdateNotice settings={settings} onChange={setSettings} />
       {question && <Confirm q={question} onClose={() => setQuestion(undefined)} />}
     </div>
   );

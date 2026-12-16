@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { createWriteStream } from 'node:fs';
 import { rename, rm } from 'node:fs/promises';
 import { Zip, ZipDeflate, strToU8 } from 'fflate';
-import type { Cell, ColumnInfo, ExportFormat, ProviderId } from '../../../../../packages/contracts/src/index';
+import { family, type Cell, type ColumnInfo, type ExportFormat, type ProviderId } from '../../../../../packages/contracts/src/index';
 import { BeehiveError } from '../../../../../packages/database-core/src/index';
 
 export interface Writer {
@@ -46,13 +46,13 @@ function uniqueNames(columns: ColumnInfo[]) {
 }
 
 function sqlLiterals({ provider, schema, table }: NonNullable<WriterOptions['sql']>, columns: ColumnInfo[]) {
-  const mysql = provider === 'mysql' || provider === 'mariadb';
+  const mysql = family(provider) === 'mysql';
   const q = (n: string) => (mysql ? `\`${n.replaceAll('`', '``')}\`` : `"${n.replaceAll('"', '""')}"`);
   const literal = (v: Cell, c: ColumnInfo) => {
     if (v === null) return 'NULL';
     if (NUMERIC.test(c.type) && NUMBER.test(v)) return v;
-    if (provider !== 'postgresql' && BINARY.test(c.type) && /^\\x[0-9a-f]*$/i.test(v)) return `X'${v.slice(2)}'`;
-    return `'${(mysql ? v.replaceAll('\\', '\\\\') : v).replaceAll("'", "''")}'`;
+    if (family(provider) !== 'postgresql' && BINARY.test(c.type) && /^\\x[0-9a-f]*$/i.test(v)) return provider === 'sqlserver' ? `0x${v.slice(2)}` : `X'${v.slice(2)}'`;
+    return `${provider === 'sqlserver' ? 'N' : ''}'${(mysql ? v.replaceAll('\\', '\\\\') : v).replaceAll("'", "''")}'`;
   };
   const head = `INSERT INTO ${q(schema)}.${q(table)} (${columns.map((c) => q(c.name)).join(', ')}) VALUES\n`;
   return (rows: Cell[][]) => head + rows.map((r) => `  (${r.map((v, i) => literal(v, columns[i])).join(', ')})`).join(',\n') + ';\n';

@@ -4,5 +4,5 @@
     "jsx": "react-jsx", "strict": true, "noUnusedLocals": true, "noEmit": true, "skipLibCheck": true,
     "types": ["node", "vite/client"], "typeRoots": ["node_modules/@types", "apps/desktop/node_modules"]
   },
-  "include": ["packages/*/src", "providers/*/src", "apps/desktop/src", "apps/desktop/backend/src"]
+  "include": ["packages/*/src", "providers/*/src", "apps/desktop/src", "apps/installer/src", "apps/desktop/backend/src"]
 }

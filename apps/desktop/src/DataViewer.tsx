@@ -12,7 +12,7 @@ import { ExportDialog, ImportDialog } from './Transfer';
 const OPS: FilterOp[] = ['contains', '=', '<>', '<', '>', 'is null', 'is not null'];
 type Edits = Record<number, Record<string, Cell>>;
 
-export function DataViewer({ connectionId, schema, table, pageSize, onSaved }: { connectionId: string; schema: string; table: string; pageSize: number; onSaved?(): void }) {
+export function DataViewer({ connectionId, schema, table, pageSize, onSaved, production }: { production?: boolean; connectionId: string; schema: string; table: string; pageSize: number; onSaved?(): void }) {
   const [data, setData] = useState<BrowseResult>();
   const [offset, setOffset] = useState(0);
   const [sort, setSort] = useState<BrowseRequest['sort']>();
@@ -76,7 +76,8 @@ export function DataViewer({ connectionId, schema, table, pageSize, onSaved }: {
       ...inserted.map((values) => ({ kind: 'insert' as const, values })),
     ];
     const run = () => void api.apply(connectionId, schema, table, changes).then(load, (e) => setError(errorText(e)));
-    if (deleted.size) setQuestion({ title: 'Delete rows?', body: `${deleted.size} row(s) will be permanently deleted from ${schema}.${table}.`, action: 'Delete and save', run });
+    if (production && !deleted.size) setQuestion({ title: 'Change a production database?', body: `${changes.length} change(s) to ${schema}.${table}.`, action: 'Save to production', run });
+    else if (deleted.size) setQuestion({ title: 'Delete rows?', body: `${deleted.size} row(s) will be permanently deleted from ${schema}.${table}.`, action: 'Delete and save', run });
     else run();
   };
 
