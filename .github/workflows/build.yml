@@ -17,7 +17,7 @@ jobs:
   windows:
     name: Test and build for Windows x64
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -28,7 +28,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: apps/desktop/src-tauri
+          workspaces: |
+            apps/desktop/src-tauri
+            apps/installer/src-tauri
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Check version consistency
@@ -43,7 +45,12 @@ jobs:
           $service = Get-Service postgresql* | Select-Object -First 1
           Set-Service $service.Name -StartupType Manual
           Start-Service $service.Name
-      - name: Integration tests (SQLite and PostgreSQL)
+      - name: Install SQL Server Express
+        # If the install itself fails, the SQL Server test is skipped and reported as skipped.
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/ci-sqlserver.ps1
+      - name: Integration tests (SQLite, PostgreSQL and SQL Server)
         run: pnpm test
         env:
           BEEHIVE_PG_PASSWORD: root # the runner image's throwaway local server
@@ -52,10 +59,43 @@ jobs:
       - name: Package portable build
         shell: pwsh
         run: ./scripts/package-portable.ps1
+      - name: Build installer
+        shell: pwsh
+        run: ./scripts/build-installer.ps1
+      - name: Write version file and checksums
+        run: node scripts/version-file.mjs
       - uses: actions/upload-artifact@v4
         with:
-          name: Beehive-Portable-Windows-x64
+          name: Beehive-Windows-x64
           path: |
+            dist/*.exe
             dist/*.zip
+            dist/version.json
             dist/SHA256SUMS.txt
+            dist/notes.md
           if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: windows
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Beehive-Windows-x64
+          path: dist
+      - name: Create the release if this version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=$(jq -r .version dist/version.json)
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version is already released. Raise the version to publish a new one."
+            exit 0
+          fi
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Beehive v$version" --notes-file dist/notes.md \
+            dist/*.exe dist/*.zip dist/version.json dist/SHA256SUMS.txt
